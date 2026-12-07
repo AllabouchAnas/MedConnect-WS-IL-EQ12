@@ -1,5 +1,26 @@
-# MedConnect : application Django + PostgreSQL.   Lancer :  docker compose up --build
-# Application : http://localhost:8000      Comptes de démo : dr.demo / sec.demo  (mot de passe Demo@1234)
+# MedConnect : architecture distribuée (API Gateway Nginx + 4 microservices Django + PostgreSQL partagée).
+# Lancer :       docker compose up --build
+# Application :  http://localhost:8000      Comptes de démo : dr.demo / sec.demo  (mot de passe Demo@1234)
+
+x-backend-env: &backend-env
+  DJANGO_DEBUG: "0"
+  # Pour un vrai déploiement : définir DJANGO_SECRET_KEY, DB_PASSWORD et SEED_DEMO=0 (variables d'environnement).
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-docker-dev-only-key-change-me-before-any-real-use-0123456789}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+  DB_ENGINE: postgres
+  DB_NAME: medconnect
+  DB_USER: medconnect
+  DB_PASSWORD: ${DB_PASSWORD:-medconnect-dev}
+  DB_HOST: db
+  DB_PORT: "5432"
+  SEED_DEMO: ${SEED_DEMO:-1}
+
+x-backend-healthcheck: &backend-healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/')"]
+  interval: 5s
+  timeout: 3s
+  retries: 10
+
 services:
   db:
     image: postgres:16-alpine
@@ -15,25 +36,81 @@ services:
       timeout: 3s
       retries: 10
 
-  web:
+  migrate:
     build: ./backend
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "8000:8000"
     environment:
-      DJANGO_DEBUG: "0"
-      # Pour un vrai déploiement : définir DJANGO_SECRET_KEY, DB_PASSWORD et SEED_DEMO=0 (variables d'environnement).
-      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-docker-dev-only-key-change-me-before-any-real-use-0123456789}
-      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
-      DB_ENGINE: postgres
-      DB_NAME: medconnect
-      DB_USER: medconnect
-      DB_PASSWORD: ${DB_PASSWORD:-medconnect-dev}
-      DB_HOST: db
-      DB_PORT: "5432"
-      SEED_DEMO: ${SEED_DEMO:-1}
+      <<: *backend-env
+      RUN_MIGRATIONS: "1"
+      COLLECT_STATIC: "0"
+    command: ["true"]
+    restart: "no"
+
+  patients-service:
+    build: ./backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *backend-healthcheck
+    environment:
+      <<: *backend-env
+      SERVICE_NAME: patients
+      RUN_MIGRATIONS: "0"
+      COLLECT_STATIC: "0"
+
+  agenda-service:
+    build: ./backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *backend-healthcheck
+    environment:
+      <<: *backend-env
+      SERVICE_NAME: agenda
+      RUN_MIGRATIONS: "0"
+      COLLECT_STATIC: "1"
+
+  dossier-service:
+    build: ./backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *backend-healthcheck
+    environment:
+      <<: *backend-env
+      SERVICE_NAME: dossier
+      RUN_MIGRATIONS: "0"
+      COLLECT_STATIC: "0"
+
+  ordonnances-service:
+    build: ./backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *backend-healthcheck
+    environment:
+      <<: *backend-env
+      SERVICE_NAME: ordonnances
+      RUN_MIGRATIONS: "0"
+      COLLECT_STATIC: "0"
+
+  gateway:
+    image: nginx:1.27-alpine
+    depends_on:
+      patients-service:
+        condition: service_healthy
+      agenda-service:
+        condition: service_healthy
+      dossier-service:
+        condition: service_healthy
+      ordonnances-service:
+        condition: service_healthy
+    ports:
+      - "8000:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
 
 volumes:
   pgdata:

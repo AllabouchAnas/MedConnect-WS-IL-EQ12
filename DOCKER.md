@@ -1,6 +1,6 @@
 # MedConnect avec Docker
 
-Application Django (gunicorn) + PostgreSQL, lancées ensemble par une seule commande.
+Architecture distribuée : API Gateway Nginx + 4 microservices Django (`patients-service`, `agenda-service`, `dossier-service`, `ordonnances-service`) + PostgreSQL partagée, lancés ensemble par une seule commande.
 
 ## Lancer
 
@@ -16,11 +16,11 @@ Au démarrage, le conteneur applique les migrations, prépare les fichiers stati
 | Action | Commande |
 |---|---|
 | Lancer en arrière-plan | `docker compose up -d --build` |
-| Voir les journaux | `docker compose logs -f web` |
+| Voir les journaux | `docker compose logs -f gateway agenda-service` |
 | Arrêter (les données restent) | `docker compose down` |
 | Tout effacer, base comprise | `docker compose down -v` |
-| Lancer les tests dans le conteneur | `docker compose run --rm -e SEED_DEMO=0 web python manage.py test` |
-| Créer un administrateur | `docker compose exec web python manage.py createsuperuser` |
+| Lancer les tests dans le conteneur | `docker compose run --rm -e SEED_DEMO=0 -e RUN_MIGRATIONS=0 -e COLLECT_STATIC=0 -e SERVICE_NAME=all agenda-service python manage.py test` |
+| Créer un administrateur | `docker compose exec agenda-service python manage.py createsuperuser` |
 
 ## Variables (facultatives)
 
@@ -35,6 +35,7 @@ Au démarrage, le conteneur applique les migrations, prépare les fichiers stati
 
 ## Fichiers
 
-- `docker-compose.yml` : services `web` et `db` (+ volume `pgdata`)
+- `docker-compose.yml` : services `gateway`, `patients-service`, `agenda-service`, `dossier-service`, `ordonnances-service`, `migrate` et `db` (+ volume `pgdata`)
+- `gateway/nginx.conf` : routage API Gateway vers les 4 microservices
 - `backend/Dockerfile`, `backend/docker-entrypoint.sh`, `backend/.dockerignore`
 - `backend/config/settings_docker.py` : réglages du conteneur (WhiteNoise pour `/static`, refus de la clé secrète publique du dépôt). `config/settings.py` n'est pas modifié.
