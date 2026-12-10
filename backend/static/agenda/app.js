@@ -20,6 +20,26 @@ const today = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 const fmtDate = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
+const RE_CIN = /^[A-Z]{1,2}\d{3,8}$/;
+const RE_NAME = /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ '\-]{1,99}$/;
+const RE_PHONE = /^(?:0[5-7]\d{8}|\+212[5-7]\d{8})$/;
+const RE_TENSION = /^\d{1,3}\/\d{1,3}$/;
+const normPhone = (v) => String(v || "").trim().replace(/[\s\-]/g, "");
+function validatePatientForm(p, isEdit) {
+  const errs = [];
+  if (!isEdit) {
+    if (!p.cin) errs.push("Le CIN est obligatoire.");
+    else if (!RE_CIN.test(p.cin)) errs.push("CIN invalide (ex : AB123 ou AB123456, 1-2 lettres + 3-8 chiffres).");
+  }
+  if (!p.nom || !RE_NAME.test(p.nom)) errs.push("Nom invalide (2 à 100 lettres, espaces ou tirets uniquement).");
+  if (!p.prenom || !RE_NAME.test(p.prenom)) errs.push("Prénom invalide (2 à 100 lettres, espaces ou tirets uniquement).");
+  if (!p.date_naissance) errs.push("La date de naissance est obligatoire.");
+  else if (p.date_naissance > today()) errs.push("La date de naissance ne peut pas être dans le futur.");
+  else if (p.date_naissance < "1900-01-01") errs.push("La date de naissance doit être postérieure à 1900.");
+  if (!p.telephone || !RE_PHONE.test(p.telephone)) errs.push("Téléphone invalide (ex : 0601234567 ou +212601234567).");
+  if (p.contact_urgence && !RE_PHONE.test(p.contact_urgence)) errs.push("Contact d'urgence invalide (ex : 0601234567 ou +212601234567).");
+  return errs;
+}
 const ROLES = { Medecin: "Médecin", Secretaire: "Secrétaire" };
 const BADGE = {
   "Planifié": "b-plan", "Salle d'attente": "b-salle",
@@ -211,16 +231,24 @@ function pageLogin() {
    ══════════════════════════════════════════════════════════════════════════ */
 async function pagePatients() {
   const my = ++routeId;
-  const q = state.searchQ || "";
   shell("patients", `
     <div class="page-head">
       <h1>Patients</h1>
       <a class="btn btn-primary" href="#/patients/new">+ Nouveau patient</a>
     </div>
-    <div class="actions" style="margin-bottom:16px">
-      <input type="text" id="sq" value="${esc(q)}" placeholder="Rechercher par CIN" style="width:240px">
-      <button class="btn btn-primary" id="sbtn">Rechercher</button>
-      ${q ? `<button class="btn" id="sclr">Tous les patients</button>` : ""}
+    <div class="filter-bar">
+      <input type="text" id="sq" value="${esc(state.searchQ || "")}" placeholder="Rechercher (CIN, nom, prénom, tél)…">
+      <select id="fsex">
+        <option value="">Tous sexes</option>
+        <option value="F">♀ Femme</option>
+        <option value="M">♂ Homme</option>
+      </select>
+      <select id="fgs">
+        <option value="">Tous groupes</option>
+        ${["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((g) => `<option value="${g}">${g}</option>`).join("")}
+      </select>
+      <button class="btn" id="sclr" style="display:none">Réinitialiser</button>
+      <span class="count-pill" id="pcount"></span>
     </div>
     <div id="msg"></div>
     <div class="card">
@@ -235,35 +263,41 @@ async function pagePatients() {
     </div>
   `);
 
-  $("sbtn").onclick = () => { state.searchQ = $("sq").value.trim(); pagePatients(); };
-  $("sq").onkeydown = (e) => { if (e.key === "Enter") $("sbtn").click(); };
-  if ($("sclr")) $("sclr").onclick = () => { state.searchQ = ""; pagePatients(); };
-
-  let list = [];
-  try {
-    const url = "/api/patients/" + (q ? "?search=" + encodeURIComponent(q) : "");
-    list = await api(url);
-  } catch (e) {
-    if (my === routeId) $("msg").innerHTML = `<div class="alert">${esc(e.message)}</div>`;
-    return;
-  }
+  let all = [];
+  try { all = await api("/api/patients/"); }
+  catch (e) { if (my === routeId) $("msg").innerHTML = `<div class="alert">${esc(e.message)}</div>`; return; }
   if (my !== routeId) return;
 
-  if (!list.length) {
-    $("rows").innerHTML = `<tr><td colspan="6" class="empty">Aucun patient trouvé.</td></tr>`;
-    return;
-  }
+  const render = () => {
+    const q = $("sq").value.trim().toLowerCase();
+    const sx = $("fsex").value;
+    const gs = $("fgs").value;
+    state.searchQ = $("sq").value.trim();
+    $("sclr").style.display = (q || sx || gs) ? "inline-flex" : "none";
+    const filtered = all.filter((p) => {
+      if (sx && p.sexe !== sx) return false;
+      if (gs && p.groupe_sanguin !== gs) return false;
+      if (q && ![p.cin, p.nom, p.prenom, p.telephone].some((v) => String(v || "").toLowerCase().includes(q))) return false;
+      return true;
+    });
+    $("pcount").textContent = `${filtered.length} / ${all.length} patients`;
+    $("rows").innerHTML = filtered.length ? filtered.map((p) => `
+      <tr>
+        <td>${esc(p.cin)}</td>
+        <td>${genderIcon(p.sexe)}<b>${esc(p.nom)}</b></td>
+        <td>${esc(p.prenom)}</td>
+        <td>${fmtDate(p.date_naissance)}</td>
+        <td>${esc(p.telephone)}</td>
+        <td class="act"><a class="btn btn-sm" href="#/patients/${encodeURIComponent(p.cin)}">Détail</a></td>
+      </tr>
+    `).join("") : `<tr><td colspan="6" class="empty">Aucun patient ne correspond aux filtres.</td></tr>`;
+  };
 
-  $("rows").innerHTML = list.map((p) => `
-    <tr>
-      <td>${esc(p.cin)}</td>
-      <td>${genderIcon(p.sexe)}<b>${esc(p.nom)}</b></td>
-      <td>${esc(p.prenom)}</td>
-      <td>${fmtDate(p.date_naissance)}</td>
-      <td>${esc(p.telephone)}</td>
-      <td class="act"><a class="btn btn-sm" href="#/patients/${encodeURIComponent(p.cin)}">Détail</a></td>
-    </tr>
-  `).join("");
+  $("sq").oninput = render;
+  $("fsex").onchange = render;
+  $("fgs").onchange = render;
+  $("sclr").onclick = () => { $("sq").value = ""; $("fsex").value = ""; $("fgs").value = ""; render(); };
+  render();
 }
 
 async function pagePatientNew() {
@@ -312,18 +346,19 @@ async function pagePatientNew() {
   $("save").onclick = async () => {
     $("err").innerHTML = "";
     const payload = {
-      cin: $("cin").value.trim(),
+      cin: $("cin").value.trim().toUpperCase(),
       nom: $("nom").value.trim(),
       prenom: $("prenom").value.trim(),
       sexe: $("sx").value,
       date_naissance: $("dn").value,
-      telephone: $("tel").value.trim(),
+      telephone: normPhone($("tel").value),
       groupe_sanguin: $("gs").value,
       allergies: $("alg").value.trim(),
-      contact_urgence: $("cu").value.trim(),
+      contact_urgence: normPhone($("cu").value),
     };
-    if (!payload.cin || !payload.nom || !payload.prenom || !payload.date_naissance || !payload.telephone) {
-      $("err").innerHTML = `<div class="alert">Tous les champs obligatoires (*) doivent être renseignés.</div>`;
+    const errs = validatePatientForm(payload, false);
+    if (errs.length) {
+      $("err").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
       return;
     }
     $("save").disabled = true;
@@ -453,11 +488,16 @@ async function pagePatientEdit(cin) {
       prenom: $("prenom").value.trim(),
       sexe: $("sx").value,
       date_naissance: $("dn").value,
-      telephone: $("tel").value.trim(),
+      telephone: normPhone($("tel").value),
       groupe_sanguin: $("gs").value,
       allergies: $("alg").value.trim(),
-      contact_urgence: $("cu").value.trim(),
+      contact_urgence: normPhone($("cu").value),
     };
+    const errs = validatePatientForm(payload, true);
+    if (errs.length) {
+      $("err").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
+      return;
+    }
     $("save").disabled = true;
     try {
       await api(`/api/patients/${encodeURIComponent(cin)}/`, { method: "PATCH", body: payload });
@@ -537,6 +577,19 @@ async function pageAgenda() {
         <a class="btn btn-primary" href="#/rdv/new">+ Nouveau rendez-vous</a>
       </div>
     </div>
+    <div class="filter-bar">
+      <input type="text" id="aq" placeholder="Filtrer (patient, médecin, motif)…">
+      <select id="astat">
+        <option value="">Tous statuts</option>
+        <option value="Planifié">Planifié</option>
+        <option value="Salle d'attente">Salle d'attente</option>
+        <option value="Consultation">Consultation</option>
+        <option value="Terminé">Terminé</option>
+        <option value="Annulé">Annulé</option>
+      </select>
+      <select id="amed"><option value="">Tous médecins</option></select>
+      <span class="count-pill" id="acount"></span>
+    </div>
     <div id="msg"></div>
     <div class="card">
       <table>
@@ -555,7 +608,28 @@ async function pageAgenda() {
   catch (e) { if (my === routeId) $("msg").innerHTML = `<div class="alert">${esc(e.message)}</div>`; return; }
   if (my !== routeId) return;
 
-  $("rows").innerHTML = agendaRows(list);
+  const docs = [...new Set(list.map((r) => r.medecin_nom).filter(Boolean))];
+  $("amed").innerHTML = `<option value="">Tous médecins</option>` + docs.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+
+  const render = () => {
+    const q = $("aq").value.trim().toLowerCase();
+    const st = $("astat").value;
+    const md = $("amed").value;
+    const filtered = list.filter((r) => {
+      if (st && r.statut !== st) return false;
+      if (md && r.medecin_nom !== md) return false;
+      if (q && ![r.patient_nom, r.patient, r.medecin_nom, r.motif].some((v) => String(v || "").toLowerCase().includes(q))) return false;
+      return true;
+    });
+    $("acount").textContent = `${filtered.length} / ${list.length} RDV`;
+    $("rows").innerHTML = filtered.length ? agendaRows(filtered) : `<tr><td colspan="6" class="empty">Aucun rendez-vous trouvé.</td></tr>`;
+  };
+
+  $("aq").oninput = render;
+  $("astat").onchange = render;
+  $("amed").onchange = render;
+  render();
+
   $("rows").onclick = async (e) => {
     const b = e.target.closest("button[data-act]"); if (!b) return;
     const rdv = list.find((x) => String(x.id) === b.dataset.id);
@@ -832,6 +906,15 @@ async function pageDossierIndex() {
       <h1>Dossiers Médicaux</h1>
       <span style="color:var(--muted); font-size:12px">Sélectionnez un patient pour ouvrir son dossier</span>
     </div>
+    <div class="filter-bar">
+      <input type="text" id="dq" placeholder="Rechercher (CIN, nom, prénom, allergies)…">
+      <select id="dsex">
+        <option value="">Tous sexes</option>
+        <option value="F">♀ Femme</option>
+        <option value="M">♂ Homme</option>
+      </select>
+      <span class="count-pill" id="dcount"></span>
+    </div>
     <div class="card">
       <table>
         <thead><tr><th>CIN</th><th>NOM</th><th>PRÉNOM</th><th>ALLERGIES</th><th></th></tr></thead>
@@ -842,15 +925,28 @@ async function pageDossierIndex() {
   let patients = [];
   try { patients = await api("/api/patients/"); } catch (e) { return; }
   if (my !== routeId) return;
-  $("rows").innerHTML = patients.map((p) => `
-    <tr>
-      <td><b>${esc(p.cin)}</b></td>
-      <td>${esc(p.nom)}</td>
-      <td>${esc(p.prenom)}</td>
-      <td>${p.allergies ? `<span class="badge b-annul">${esc(p.allergies)}</span>` : "—"}</td>
-      <td class="act"><a class="btn btn-primary btn-sm" href="#/dossier/${encodeURIComponent(p.cin)}">Ouvrir le dossier ➔</a></td>
-    </tr>
-  `).join("");
+  const render = () => {
+    const q = $("dq").value.trim().toLowerCase();
+    const sx = $("dsex").value;
+    const filtered = patients.filter((p) => {
+      if (sx && p.sexe !== sx) return false;
+      if (q && ![p.cin, p.nom, p.prenom, p.allergies].some((v) => String(v || "").toLowerCase().includes(q))) return false;
+      return true;
+    });
+    $("dcount").textContent = `${filtered.length} / ${patients.length} dossiers`;
+    $("rows").innerHTML = filtered.length ? filtered.map((p) => `
+      <tr>
+        <td><b>${esc(p.cin)}</b></td>
+        <td>${genderIcon(p.sexe)}${esc(p.nom)}</td>
+        <td>${esc(p.prenom)}</td>
+        <td>${p.allergies ? `<span class="badge b-annul">${esc(p.allergies)}</span>` : "—"}</td>
+        <td class="act"><a class="btn btn-primary btn-sm" href="#/dossier/${encodeURIComponent(p.cin)}">Ouvrir le dossier ➔</a></td>
+      </tr>
+    `).join("") : `<tr><td colspan="5" class="empty">Aucun dossier trouvé.</td></tr>`;
+  };
+  $("dq").oninput = render;
+  $("dsex").onchange = render;
+  render();
 }
 
 async function pageDossierPatient(cin) {
@@ -984,16 +1080,21 @@ function consultationFields(cin, medecinNom, c = {}) {
 /* Lit le formulaire ; renvoie null (et affiche l'erreur) si le motif manque. Champ numérique vide → null. */
 function readConsultation() {
   const num = (id) => { const t = $(id).value.trim().replace(",", "."); return t === "" ? null : Number(t); };
-  const motif = $("cm").value.trim();
-  if (!motif) {
-    $("err").innerHTML = `<div class="alert">Le motif de la consultation est obligatoire.</div>`;
+  const date = $("cd").value, motif = $("cm").value.trim(), tension = $("ct").value.trim();
+  const poids = num("cpo"), temperature = num("cte"), pouls = num("cpu");
+  const errs = [];
+  if (!date) errs.push("La date est obligatoire.");
+  else if (date > today()) errs.push("La date de consultation ne peut pas être dans le futur.");
+  if (motif.length < 2) errs.push("Le motif est obligatoire (min. 2 caractères).");
+  if (tension && !RE_TENSION.test(tension)) errs.push("Tension invalide (format attendu : 12/8 ou 120/80).");
+  if (poids !== null && (isNaN(poids) || poids < 0.5 || poids > 350)) errs.push("Le poids doit être entre 0.5 et 350 kg.");
+  if (temperature !== null && (isNaN(temperature) || temperature < 30 || temperature > 45)) errs.push("La température doit être entre 30.0 et 45.0 °C.");
+  if (pouls !== null && (!Number.isInteger(pouls) || pouls < 20 || pouls > 250)) errs.push("Le pouls doit être un entier entre 20 et 250 bpm.");
+  if (errs.length) {
+    $("err").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
     return null;
   }
-  return {
-    date: $("cd").value, motif, tension: $("ct").value.trim(),
-    poids: num("cpo"), temperature: num("cte"), pouls: num("cpu"),
-    diagnostic: $("cdiag").value.trim()
-  };
+  return { date, motif, tension, poids, temperature, pouls, diagnostic: $("cdiag").value.trim() };
 }
 
 async function pageConsultationNew(cin) {
@@ -1172,9 +1273,14 @@ async function pageOrdonnanceDetail(id) {
   if (!o.est_validee) {
     $("addmed").onclick = async () => {
       $("alertbox").innerHTML = "";
-      const medicament = $("med").value.trim(), dosage = $("dos").value.trim(), posologie = $("pos").value.trim(), duree_jours = $("dur").value;
-      if (!medicament || !dosage || !posologie) {
-        $("alertbox").innerHTML = `<div class="alert">Veuillez renseigner le médicament, son dosage et sa posologie.</div>`;
+      const medicament = $("med").value.trim(), dosage = $("dos").value.trim(), posologie = $("pos").value.trim(), duree_jours = Number($("dur").value);
+      const errs = [];
+      if (medicament.length < 2) errs.push("Le médicament est obligatoire (min. 2 caractères).");
+      if (!dosage) errs.push("Le dosage est obligatoire (ex : 500 mg).");
+      if (posologie.length < 2) errs.push("La posologie est obligatoire (min. 2 caractères).");
+      if (!Number.isInteger(duree_jours) || duree_jours < 1 || duree_jours > 365) errs.push("La durée doit être un entier entre 1 et 365 jours.");
+      if (errs.length) {
+        $("alertbox").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
         return;
       }
       try {
