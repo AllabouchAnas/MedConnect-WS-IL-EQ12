@@ -40,6 +40,65 @@ function validatePatientForm(p, isEdit) {
   if (p.contact_urgence && !RE_PHONE.test(p.contact_urgence)) errs.push("Contact d'urgence invalide (ex : 0601234567 ou +212601234567).");
   return errs;
 }
+
+function setFieldErr(id, msg) {
+  const el = $(id); if (!el) return;
+  const host = el.closest(".combo") || el;
+  let errEl = host.parentElement.querySelector(`.field-err[data-for="${id}"]`);
+  if (!errEl) {
+    errEl = document.createElement("div");
+    errEl.className = "field-err";
+    errEl.dataset.for = id;
+    host.insertAdjacentElement("afterend", errEl);
+  }
+  const vis = el.closest(".combo") ? el.closest(".combo").querySelector("input[type=text]") : el;
+  if (vis) vis.classList.toggle("invalid", !!msg);
+  errEl.textContent = msg || "";
+}
+
+function bindLiveValidation(rules) {
+  const check = (id) => {
+    const el = $(id); if (!el || el.disabled) return true;
+    const msg = rules[id](el.value);
+    setFieldErr(id, msg);
+    return !msg;
+  };
+  Object.keys(rules).forEach((id) => {
+    const el = $(id); if (!el || el.disabled) return;
+    const target = el.closest(".combo") ? el.closest(".combo").querySelector("input[type=text]") : el;
+    if (!target) return;
+    target.addEventListener("input", () => check(id));
+    target.addEventListener("change", () => check(id));
+    target.addEventListener("blur", () => check(id));
+  });
+  return () => Object.keys(rules).map(check).every(Boolean);
+}
+
+function comboHtml(id, placeholder) {
+  return `<div class="combo" id="${id}_combo"><input type="hidden" id="${id}" value=""><input type="text" id="${id}_q" placeholder="${esc(placeholder)}" autocomplete="off"><div class="combo-list" id="${id}_list"></div></div>`;
+}
+
+function initCombo(id, items, onPick) {
+  const box = $(`${id}_combo`), hid = $(id), inp = $(`${id}_q`), list = $(`${id}_list`);
+  const render = (q) => {
+    const term = q.trim().toLowerCase();
+    const matches = items.filter((it) => !term || it.search.toLowerCase().includes(term)).slice(0, 50);
+    list.innerHTML = matches.length
+      ? matches.map((it) => `<div class="combo-item" data-val="${esc(it.value)}" data-lbl="${esc(it.label)}">${it.html || esc(it.label)}</div>`).join("")
+      : `<div class="combo-item" style="color:var(--muted);cursor:default">Aucun résultat</div>`;
+  };
+  inp.onfocus = () => { render(hid.value ? "" : inp.value); box.classList.add("open"); };
+  inp.oninput = () => { hid.value = ""; render(inp.value); box.classList.add("open"); };
+  list.onmousedown = (e) => {
+    const it = e.target.closest(".combo-item[data-val]"); if (!it) return;
+    e.preventDefault();
+    hid.value = it.dataset.val;
+    inp.value = it.dataset.lbl;
+    box.classList.remove("open");
+    if (onPick) onPick(hid.value);
+  };
+  inp.onblur = () => setTimeout(() => box.classList.remove("open"), 150);
+}
 const ROLES = { Medecin: "Médecin", Secretaire: "Secrétaire" };
 const BADGE = {
   "Planifié": "b-plan", "Salle d'attente": "b-salle",
@@ -343,8 +402,19 @@ async function pagePatientNew() {
     </div>
   `);
 
+  const patientRules = {
+    cin: (v) => { const s = v.trim().toUpperCase(); return !s ? "Le CIN est obligatoire." : !RE_CIN.test(s) ? "CIN invalide (ex : AB123 ou AB123456)." : ""; },
+    nom: (v) => !RE_NAME.test(v.trim()) ? "Nom invalide (2 à 100 lettres, espaces ou tirets)." : "",
+    prenom: (v) => !RE_NAME.test(v.trim()) ? "Prénom invalide (2 à 100 lettres, espaces ou tirets)." : "",
+    dn: (v) => !v ? "Date de naissance obligatoire." : v > today() ? "Ne peut pas être dans le futur." : v < "1900-01-01" ? "Doit être postérieure à 1900." : "",
+    tel: (v) => !RE_PHONE.test(normPhone(v)) ? "Téléphone invalide (ex : 0601234567 ou +212601234567)." : "",
+    cu: (v) => { const s = normPhone(v); return s && !RE_PHONE.test(s) ? "Contact d'urgence invalide (ex : 0601234567)." : ""; },
+  };
+  const checkPatient = bindLiveValidation(patientRules);
+
   $("save").onclick = async () => {
     $("err").innerHTML = "";
+    if (!checkPatient()) return;
     const payload = {
       cin: $("cin").value.trim().toUpperCase(),
       nom: $("nom").value.trim(),
@@ -356,11 +426,6 @@ async function pagePatientNew() {
       allergies: $("alg").value.trim(),
       contact_urgence: normPhone($("cu").value),
     };
-    const errs = validatePatientForm(payload, false);
-    if (errs.length) {
-      $("err").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
-      return;
-    }
     $("save").disabled = true;
     try {
       await api("/api/patients/", { method: "POST", body: payload });
@@ -481,8 +546,17 @@ async function pagePatientEdit(cin) {
     </div>
   `;
 
+  const checkPatientEdit = bindLiveValidation({
+    nom: (v) => !RE_NAME.test(v.trim()) ? "Nom invalide (2 à 100 lettres, espaces ou tirets)." : "",
+    prenom: (v) => !RE_NAME.test(v.trim()) ? "Prénom invalide (2 à 100 lettres, espaces ou tirets)." : "",
+    dn: (v) => !v ? "Date de naissance obligatoire." : v > today() ? "Ne peut pas être dans le futur." : v < "1900-01-01" ? "Doit être postérieure à 1900." : "",
+    tel: (v) => !RE_PHONE.test(normPhone(v)) ? "Téléphone invalide (ex : 0601234567 ou +212601234567)." : "",
+    cu: (v) => { const s = normPhone(v); return s && !RE_PHONE.test(s) ? "Contact d'urgence invalide (ex : 0601234567)." : ""; },
+  });
+
   $("save").onclick = async () => {
     $("err").innerHTML = "";
+    if (!checkPatientEdit()) return;
     const payload = {
       nom: $("nom").value.trim(),
       prenom: $("prenom").value.trim(),
@@ -493,11 +567,6 @@ async function pagePatientEdit(cin) {
       allergies: $("alg").value.trim(),
       contact_urgence: normPhone($("cu").value),
     };
-    const errs = validatePatientForm(payload, true);
-    if (errs.length) {
-      $("err").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
-      return;
-    }
     $("save").disabled = true;
     try {
       await api(`/api/patients/${encodeURIComponent(cin)}/`, { method: "PATCH", body: payload });
@@ -664,12 +733,12 @@ async function pageRdvNew() {
     <div id="err"></div>
     <div class="grid">
       <div>
-        <label for="pt">Patient *</label>
-        <select id="pt"><option value="">— choisir —</option>${patients.map((p) => `<option value="${esc(p.cin)}">${esc(p.cin)} — ${esc(p.prenom)} ${esc(p.nom)}</option>`).join("")}</select>
+        <label for="pt_q">Patient *</label>
+        ${comboHtml("pt", "Rechercher un patient (CIN, nom, prénom)…")}
       </div>
       <div>
-        <label for="md">Médecin *</label>
-        <select id="md"><option value="">— choisir —</option>${medecins.map((m) => `<option value="${m.id}">${esc(m.nom)}</option>`).join("")}</select>
+        <label for="md_q">Médecin *</label>
+        ${comboHtml("md", "Rechercher un médecin…")}
       </div>
       <div>
         <label for="dh">Date et heure *</label>
@@ -687,13 +756,30 @@ async function pageRdvNew() {
     </div>
   `;
 
+  initCombo("pt", patients.map((p) => ({
+    value: p.cin,
+    label: `${p.cin} — ${p.prenom} ${p.nom}`,
+    search: `${p.cin} ${p.nom} ${p.prenom} ${p.telephone}`,
+    html: `${genderIcon(p.sexe)}<b>${esc(p.cin)}</b> — ${esc(p.prenom)} ${esc(p.nom)}`
+  })), () => setFieldErr("pt", ""));
+
+  initCombo("md", medecins.map((m) => ({
+    value: String(m.id),
+    label: m.nom,
+    search: `${m.nom} ${m.username}`
+  })), () => setFieldErr("md", ""));
+
+  const checkRdv = bindLiveValidation({
+    pt: (v) => !v ? "Veuillez sélectionner un patient dans la liste." : "",
+    md: (v) => !v ? "Veuillez sélectionner un médecin dans la liste." : "",
+    dh: (v) => !v ? "La date et l'heure sont obligatoires." : "",
+    mt: (v) => { const s = v.trim(); return s && s.length < 2 ? "Le motif doit contenir au moins 2 caractères." : ""; },
+  });
+
   $("save").onclick = async () => {
     $("err").innerHTML = ""; $("dherr").textContent = ""; $("dh").classList.remove("invalid");
+    if (!checkRdv()) return;
     const patient = $("pt").value, medecin = $("md").value, dh = $("dh").value;
-    if (!patient || !medecin || !dh) {
-      $("err").innerHTML = `<div class="alert">Patient, médecin, date et heure sont obligatoires.</div>`;
-      return;
-    }
     $("save").disabled = true;
     try {
       const r = await api("/api/agenda/rdv/", {
@@ -1097,6 +1183,18 @@ function readConsultation() {
   return { date, motif, tension, poids, temperature, pouls, diagnostic: $("cdiag").value.trim() };
 }
 
+function bindConsultationLive() {
+  const numOrNull = (v) => { const t = String(v || "").trim().replace(",", "."); return t === "" ? null : Number(t); };
+  return bindLiveValidation({
+    cd: (v) => !v ? "La date est obligatoire." : v > today() ? "Ne peut pas être dans le futur." : v < "1900-01-01" ? "Doit être postérieure à 1900." : "",
+    cm: (v) => v.trim().length < 2 ? "Le motif est obligatoire (min. 2 caractères)." : "",
+    ct: (v) => { const s = v.trim(); return s && !RE_TENSION.test(s) ? "Format attendu : 12/8 ou 120/80." : ""; },
+    cpo: (v) => { const n = numOrNull(v); return n !== null && (isNaN(n) || n < 0.5 || n > 350) ? "Entre 0.5 et 350 kg." : ""; },
+    cte: (v) => { const n = numOrNull(v); return n !== null && (isNaN(n) || n < 30 || n > 45) ? "Entre 30.0 et 45.0 °C." : ""; },
+    cpu: (v) => { const n = numOrNull(v); return n !== null && (!Number.isInteger(n) || n < 20 || n > 250) ? "Entier entre 20 et 250 bpm." : ""; },
+  });
+}
+
 async function pageConsultationNew(cin) {
   if (dossierRefuse()) return;
   const s = loadSession();
@@ -1114,8 +1212,10 @@ async function pageConsultationNew(cin) {
     </div>
   `);
 
+  const checkCons = bindConsultationLive();
   $("save").onclick = async () => {
     $("err").innerHTML = "";
+    if (!checkCons()) return;
     const body = readConsultation();
     if (!body) return;
     $("save").disabled = true;
@@ -1155,8 +1255,10 @@ async function pageConsultationEdit(id) {
     </div>
   `;
 
+  const checkCons = bindConsultationLive();
   $("save").onclick = async () => {
     $("err").innerHTML = "";
+    if (!checkCons()) return;
     const body = readConsultation();
     if (!body) return;
     $("save").disabled = true;
@@ -1271,18 +1373,16 @@ async function pageOrdonnanceDetail(id) {
   `;
 
   if (!o.est_validee) {
+    const checkMed = bindLiveValidation({
+      med: (v) => v.trim().length < 2 ? "Médicament obligatoire (min. 2 caractères)." : "",
+      dos: (v) => !v.trim() ? "Dosage obligatoire (ex : 500 mg)." : "",
+      pos: (v) => v.trim().length < 2 ? "Posologie obligatoire (min. 2 caractères)." : "",
+      dur: (v) => { const n = Number(v); return !Number.isInteger(n) || n < 1 || n > 365 ? "Entier entre 1 et 365 jours." : ""; },
+    });
     $("addmed").onclick = async () => {
       $("alertbox").innerHTML = "";
+      if (!checkMed()) return;
       const medicament = $("med").value.trim(), dosage = $("dos").value.trim(), posologie = $("pos").value.trim(), duree_jours = Number($("dur").value);
-      const errs = [];
-      if (medicament.length < 2) errs.push("Le médicament est obligatoire (min. 2 caractères).");
-      if (!dosage) errs.push("Le dosage est obligatoire (ex : 500 mg).");
-      if (posologie.length < 2) errs.push("La posologie est obligatoire (min. 2 caractères).");
-      if (!Number.isInteger(duree_jours) || duree_jours < 1 || duree_jours > 365) errs.push("La durée doit être un entier entre 1 et 365 jours.");
-      if (errs.length) {
-        $("alertbox").innerHTML = `<div class="alert">${errs.map(esc).join("<br>")}</div>`;
-        return;
-      }
       try {
         await api(`/api/ordonnances/${o.id}/ajouter-ligne/`, {
           method: "POST",
