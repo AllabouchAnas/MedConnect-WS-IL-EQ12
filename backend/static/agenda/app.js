@@ -1427,46 +1427,71 @@ async function pageOrdonnanceDetail(id) {
 async function pageOrdonnancePdf(id) {
   const my = ++routeId;
   let o;
-  try { o = await api(`/api/ordonnances/${id}/`); } catch (e) { return; }
+  try { o = await api(`/api/ordonnances/${id}/`); } catch (e) {
+    $app.innerHTML = `<div class="wrap" style="margin-top:24px"><div class="alert">${esc(e.message)}</div><a class="btn" href="#/dossier">← Retour</a></div>`;
+    return;
+  }
   if (my !== routeId) return;
 
+  const age = o.patient_date_naissance ? Math.floor((Date.now() - new Date(o.patient_date_naissance)) / 31557600000) : null;
+  const sexLbl = o.patient_sexe === "M" ? "Homme" : o.patient_sexe === "F" ? "Femme" : "—";
+
   $app.innerHTML = `
-    <div style="max-width:800px; margin:20px auto; padding:0 20px" class="no-print">
-      <a class="btn" href="#/ordonnances/${o.id}">← Dossier</a>
-      <button class="btn btn-primary" onclick="window.print()" style="float:right">Télécharger le PDF / Imprimer</button>
+    <div style="max-width:780px; margin:20px auto; padding:0 4px; display:flex; justify-content:space-between; align-items:center" class="no-print">
+      <a class="btn" href="#/ordonnances/${o.id}">← Retour à l'ordonnance</a>
+      <button class="btn btn-primary" id="btnprint">🖨️ Télécharger le PDF / Imprimer</button>
     </div>
-    <div class="card" style="max-width:800px; margin:20px auto 60px; padding:40px; font-family:Georgia,serif">
-      <div style="display:flex; justify-content:space-between; border-bottom:2px solid #111; padding-bottom:16px; margin-bottom:20px">
+    <div class="rx-sheet">
+      <div class="rx-head">
         <div>
-          <h2 style="margin:0; font-size:18px">Dr. Demo</h2>
-          <p style="margin:2px 0; color:var(--muted); font-size:12px">Médecine Générale · Cabinet MedConnect Agadir</p>
+          <div style="font-size:19px; font-weight:700; color:var(--teal)">✚ ${esc(o.medecin_nom || "Dr. Demo")}</div>
+          <div style="font-size:12.5px; color:#374151; margin-top:3px">Docteur en Médecine · Médecine Générale</div>
+          <div style="font-size:11.5px; color:#6B7280; margin-top:2px">Cabinet Médical MedConnect · Av. Hassan II, Agadir</div>
+          <div style="font-size:11.5px; color:#6B7280">Tél : +212 528 00 00 00 · INPE : 0412895</div>
         </div>
-        <div style="text-align:right; font-size:12px">
-          <div>Agadir, le : <b>${fmtDate(o.date)}</b></div>
-          <div>Ordonnance N° : ORD-${String(o.id).padStart(4, "0")}</div>
+        <div style="text-align:right; font-size:12.5px; font-family:system-ui,sans-serif">
+          <div>Agadir, le <b>${fmtDate(o.date)}</b></div>
+          <div style="margin-top:4px; color:#4B5563">Ordonnance N° <b>ORD-${String(o.id).padStart(4, "0")}</b></div>
+          <div style="margin-top:4px">${o.est_validee ? `<span class="badge b-cons">Validée</span>` : `<span class="badge b-term">Brouillon</span>`}</div>
         </div>
       </div>
-      <div style="background:#f9fafb; padding:10px 14px; border-radius:6px; margin-bottom:24px; font-size:13px">
-        <div><b>Patient :</b> ${esc(o.patient_prenom)} ${esc(o.patient_nom)} (CIN : ${esc(o.patient_cin || o.patient)})</div>
+
+      <div class="rx-patient">
+        <div><b>Patient(e) :</b> ${esc(o.patient_prenom)} ${esc(o.patient_nom)}</div>
+        <div><b>CIN :</b> ${esc(o.patient_cin)}</div>
+        <div><b>Sexe / Âge :</b> ${sexLbl}${age !== null ? ` (${age} ans)` : ""}</div>
+        <div><b>Allergies :</b> ${o.patient_allergies ? `<span style="color:#B91C1C;font-weight:700">${esc(o.patient_allergies)}</span>` : "Aucune connue"}</div>
       </div>
-      <h3 style="text-align:center; text-decoration:underline; letter-spacing:2px; margin-bottom:24px">ORDONNANCE</h3>
-      <div style="min-height:220px">
-        ${o.lignes.map((l, i) => `
-          <div style="margin-bottom:16px">
-            <div style="font-weight:700">${i + 1}. ${esc(l.medicament)} ${esc(l.dosage)}</div>
-            <div style="margin-left:16px; color:#4b5563">${esc(l.posologie)} — pendant ${l.duree_jours} jours.</div>
+
+      <div class="rx-title">℞ Ordonnance Médicale</div>
+
+      <div style="min-height:260px">
+        ${o.lignes.length ? o.lignes.map((l, i) => `
+          <div class="rx-item">
+            <div style="font-size:15px; font-weight:700; color:#111827">${i + 1}. ${esc(l.medicament)} <span style="color:var(--teal)">${esc(l.dosage)}</span></div>
+            <div style="margin-left:18px; margin-top:4px; color:#374151; font-size:13.5px">${esc(l.posologie)} — <i>pendant ${l.duree_jours} jour(s)</i>.</div>
           </div>
-        `).join("")}
+        `).join("") : `<div style="color:#6B7280; font-style:italic">Aucun médicament prescrit.</div>`}
       </div>
-      <div style="display:flex; justify-content:flex-end; margin-top:30px">
-        <div style="border:2px dashed #9ca3af; padding:12px 24px; text-align:center; width:180px">
-          <div style="font-weight:700; font-size:12px">Dr. Demo</div>
-          <div style="font-size:10px; color:var(--muted)">Signature & Cachet</div>
-          <div style="font-size:20px; color:var(--teal)">✓</div>
+
+      <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-top:36px">
+        <div style="font-family:system-ui,sans-serif; font-size:11px; color:#6B7280; max-width:340px">
+          À présenter au pharmacien. Ne pas dépasser la posologie prescrite sans avis médical.
         </div>
+        <div class="rx-stamp">
+          <div style="font-weight:700; font-size:13px">${esc(o.medecin_nom || "Dr. Demo")}</div>
+          <div style="font-size:10.5px; margin-top:2px">Signature & Cachet du Médecin</div>
+          <div style="font-size:20px; margin-top:4px">✓</div>
+        </div>
+      </div>
+
+      <div class="rx-foot">
+        <span>MedConnect · Système de Gestion de Cabinet Médical</span>
+        <span>Document généré le ${fmtDate(today())}</span>
       </div>
     </div>
   `;
+  $("btnprint").onclick = () => window.print();
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
