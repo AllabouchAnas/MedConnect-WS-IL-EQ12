@@ -859,6 +859,8 @@ async function pageRdvDetail(id) {
         $("err").innerHTML = `<div class="alert">${esc(e.message)}</div>`;
       }
     };
+  } else {
+    $("dlpdf").onclick = () => downloadOrdonnancePdf(o.id);
   }
 }
 
@@ -1035,6 +1037,26 @@ async function pageDossierIndex() {
   render();
 }
 
+async function downloadOrdonnancePdf(id) {
+  const s = loadSession();
+  const res = await fetch(`/api/ordonnances/${id}/pdf/`, {
+    headers: s && s.access ? { Authorization: `Bearer ${s.access}` } : {},
+  });
+  if (!res.ok) {
+    alert("Impossible de télécharger le PDF de l'ordonnance.");
+    return;
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `ordonnance_ORD-${String(id).padStart(4, "0")}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function pageDossierPatient(cin) {
   if (dossierRefuse()) return;
   const my = ++routeId;
@@ -1105,7 +1127,10 @@ async function pageDossierPatient(cin) {
             <td>${fmtDate(o.date)}</td>
             <td>${o.nb_lignes} ligne(s)</td>
             <td>${o.est_validee ? `<span class="badge b-cons">Validée</span>` : `<span class="badge b-term">Brouillon</span>`}</td>
-            <td class="act"><a class="btn btn-sm" href="#/ordonnances/${o.id}">Ouvrir</a></td>
+            <td class="act">
+              <button class="btn btn-primary btn-sm" data-pdf="${o.id}">🖨️ PDF</button>
+              <a class="btn btn-sm" href="#/ordonnances/${o.id}">Ouvrir</a>
+            </td>
           </tr>
         `).join("") : `<tr><td colspan="5" class="empty">Aucune ordonnance émise.</td></tr>`}
       </tbody>
@@ -1114,6 +1139,11 @@ async function pageDossierPatient(cin) {
 
   // Suppression consultation avec confirmation modale (Figure 17)
   $("box").onclick = (e) => {
+    const pdfBtn = e.target.closest("button[data-pdf]");
+    if (pdfBtn) {
+      downloadOrdonnancePdf(pdfBtn.dataset.pdf);
+      return;
+    }
     const b = e.target.closest("button[data-delcons]");
     if (!b) return;
     const cid = b.dataset.delcons;
@@ -1365,7 +1395,7 @@ async function pageOrdonnanceDetail(id) {
         🔒 <b>Ordonnance verrouillée :</b> aucun ajout ni aucune modification n'est possible.
       </div>
       <div class="row-btns">
-        <a class="btn btn-primary" href="#/ordonnances/${o.id}/pdf">📄 Générer le PDF / Imprimer</a>
+        <button class="btn btn-primary" id="dlpdf">📄 Télécharger le PDF</button>
         <button class="btn" disabled>Modifier</button>
         <button class="btn" disabled>Ajouter un médicament</button>
       </div>
@@ -1421,6 +1451,8 @@ async function pageOrdonnanceDetail(id) {
         }
       };
     };
+  } else {
+    $("dlpdf").onclick = () => downloadOrdonnancePdf(o.id);
   }
 }
 

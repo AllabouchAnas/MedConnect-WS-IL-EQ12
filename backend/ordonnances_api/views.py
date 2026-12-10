@@ -1,9 +1,11 @@
+from django.http import HttpResponse
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from config.permissions import IsMedecin, HasCabinetRole
 from .models import Ordonnance, LigneOrdonnance
+from .pdf import build_ordonnance_pdf
 from .serializers import OrdonnanceSerializer, LigneOrdonnanceSerializer
 
 
@@ -78,3 +80,11 @@ class OrdonnanceViewSet(viewsets.ModelViewSet):
         ordonnance = self.get_object()
         ordonnance.valider()
         return Response(OrdonnanceSerializer(ordonnance).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="pdf")
+    def pdf(self, request, pk=None):
+        ordonnance = self.get_object()
+        pdf_bytes = build_ordonnance_pdf(ordonnance)
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = f'attachment; filename="ordonnance_ORD-{ordonnance.id:04d}.pdf"'
+        return resp
