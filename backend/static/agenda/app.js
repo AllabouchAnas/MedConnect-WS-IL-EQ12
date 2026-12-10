@@ -26,6 +26,11 @@ const BADGE = {
   "Consultation": "b-cons", "Terminé": "b-term", "Annulé": "b-annul"
 };
 const badge = (s) => `<span class="badge ${BADGE[s] || ""}">${esc(s)}</span>`;
+const genderIcon = (s) => {
+  if (s === "M") return `<span class="sex-pill sex-m" title="Homme">♂</span>`;
+  if (s === "F") return `<span class="sex-pill sex-f" title="Femme">♀</span>`;
+  return `<span class="sex-pill sex-u" title="Non précisé">—</span>`;
+};
 
 /* ── Gestion session & JWT ─────────────────────────────────────────────────── */
 function loadSession() {
@@ -252,7 +257,7 @@ async function pagePatients() {
   $("rows").innerHTML = list.map((p) => `
     <tr>
       <td>${esc(p.cin)}</td>
-      <td><b>${esc(p.nom)}</b></td>
+      <td>${genderIcon(p.sexe)}<b>${esc(p.nom)}</b></td>
       <td>${esc(p.prenom)}</td>
       <td>${fmtDate(p.date_naissance)}</td>
       <td>${esc(p.telephone)}</td>
@@ -274,6 +279,14 @@ async function pagePatientNew() {
         <div><label for="cin">CIN *</label><input id="cin" placeholder="ex : AB123456"></div>
         <div><label for="nom">Nom *</label><input id="nom" placeholder="ex : Benali"></div>
         <div><label for="prenom">Prénom *</label><input id="prenom" placeholder="ex : Sara"></div>
+        <div>
+          <label for="sx">Sexe</label>
+          <select id="sx">
+            <option value="">—</option>
+            <option value="F">♀ Femme</option>
+            <option value="M">♂ Homme</option>
+          </select>
+        </div>
         <div><label for="dn">Date de naissance *</label><input type="date" id="dn"></div>
         <div><label for="tel">Téléphone *</label><input id="tel" placeholder="ex : 0600000001"></div>
         <div>
@@ -302,6 +315,7 @@ async function pagePatientNew() {
       cin: $("cin").value.trim(),
       nom: $("nom").value.trim(),
       prenom: $("prenom").value.trim(),
+      sexe: $("sx").value,
       date_naissance: $("dn").value,
       telephone: $("tel").value.trim(),
       groupe_sanguin: $("gs").value,
@@ -337,12 +351,13 @@ async function pagePatientDetail(cin) {
 
   $("box").innerHTML = `
     <div class="page-head">
-      <h1>${esc(p.prenom)} ${esc(p.nom)}</h1>
+      <h1>${genderIcon(p.sexe)}${esc(p.prenom)} ${esc(p.nom)}</h1>
       <a class="btn" href="#/patients">← Patients</a>
     </div>
     <div id="err"></div>
     <dl>
       <div><dt>CIN</dt><dd>${esc(p.cin)}</dd></div>
+      <div><dt>Sexe</dt><dd>${p.sexe === "M" ? "♂ Homme" : p.sexe === "F" ? "♀ Femme" : "—"}</dd></div>
       <div><dt>Naissance</dt><dd>${fmtDate(p.date_naissance)}</dd></div>
       <div><dt>Téléphone</dt><dd>${esc(p.telephone)}</dd></div>
       <div><dt>Groupe sanguin</dt><dd>${esc(p.groupe_sanguin) || "—"}</dd></div>
@@ -405,6 +420,14 @@ async function pagePatientEdit(cin) {
       <div><label for="cin">CIN *</label><input id="cin" value="${esc(p.cin)}" disabled style="background:#f3f4f6"></div>
       <div><label for="nom">Nom *</label><input id="nom" value="${esc(p.nom)}"></div>
       <div><label for="prenom">Prénom *</label><input id="prenom" value="${esc(p.prenom)}"></div>
+      <div>
+        <label for="sx">Sexe</label>
+        <select id="sx">
+          <option value="" ${!p.sexe ? "selected" : ""}>—</option>
+          <option value="F" ${p.sexe === "F" ? "selected" : ""}>♀ Femme</option>
+          <option value="M" ${p.sexe === "M" ? "selected" : ""}>♂ Homme</option>
+        </select>
+      </div>
       <div><label for="dn">Date de naissance *</label><input type="date" id="dn" value="${esc(p.date_naissance)}"></div>
       <div><label for="tel">Téléphone *</label><input id="tel" value="${esc(p.telephone)}"></div>
       <div>
@@ -428,6 +451,7 @@ async function pagePatientEdit(cin) {
     const payload = {
       nom: $("nom").value.trim(),
       prenom: $("prenom").value.trim(),
+      sexe: $("sx").value,
       date_naissance: $("dn").value,
       telephone: $("tel").value.trim(),
       groupe_sanguin: $("gs").value,
@@ -504,7 +528,7 @@ function agendaRows(list) {
 
 async function pageAgenda() {
   const my = ++routeId;
-  const date = state.date || (state.date = "2026-11-13");
+  const date = state.date || (state.date = today());
   shell("agenda", `
     <div class="page-head">
       <h1>Agenda</h1>
@@ -575,7 +599,7 @@ async function pageRdvNew() {
       </div>
       <div>
         <label for="dh">Date et heure *</label>
-        <input type="datetime-local" id="dh" value="2026-11-13T10:00" step="60">
+        <input type="datetime-local" id="dh" value="${today()}T10:00" step="60">
         <div class="field-err" id="dherr"></div>
       </div>
       <div class="full">
@@ -849,11 +873,12 @@ async function pageDossierPatient(cin) {
 
   $("box").innerHTML = `
     <div class="page-head">
-      <h1>${esc(p.prenom)} ${esc(p.nom)}</h1>
+      <h1>${genderIcon(p.sexe)}${esc(p.prenom)} ${esc(p.nom)}</h1>
       <a class="btn" href="#/dossier">← Autre patient</a>
     </div>
     <dl style="margin-bottom:24px">
       <div><dt>CIN</dt><dd>${esc(p.cin)}</dd></div>
+      <div><dt>Sexe</dt><dd>${p.sexe === "M" ? "♂ Homme" : p.sexe === "F" ? "♀ Femme" : "—"}</dd></div>
       <div><dt>Naissance</dt><dd>${fmtDate(p.date_naissance)}</dd></div>
       <div><dt>Groupe sanguin</dt><dd>${esc(p.groupe_sanguin) || "—"}</dd></div>
       <div><dt>Allergies</dt><dd>${p.allergies ? `<span class="badge b-annul">${esc(p.allergies)}</span>` : "—"}</dd></div>
@@ -1058,7 +1083,7 @@ async function pageOrdonnanceNew(cin) {
       <div class="grid">
         <div><label>Patient (CIN)</label><input value="${esc(cin)}" disabled style="background:#f3f4f6"></div>
         <div><label>Médecin</label><input value="Dr. Demo" disabled style="background:#f3f4f6"></div>
-        <div><label for="od">Date *</label><input type="date" id="od" value="2026-11-13"></div>
+        <div><label for="od">Date *</label><input type="date" id="od" value="${today()}"></div>
       </div>
       <p style="color:var(--muted); font-size:12px; margin:16px 0; font-style:italic">
         L'ordonnance est créée vide et non validée ; les médicaments s'ajoutent à l'étape suivante.

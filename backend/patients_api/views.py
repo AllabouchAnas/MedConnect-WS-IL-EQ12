@@ -9,7 +9,7 @@ class PatientSerializer(serializers.ModelSerializer):
     class Meta:
         model = Patient
         fields = [
-            "id", "cin", "nom", "prenom", "date_naissance", "telephone",
+            "id", "cin", "nom", "prenom", "sexe", "date_naissance", "telephone",
             "groupe_sanguin", "allergies", "contact_urgence"
         ]
 
